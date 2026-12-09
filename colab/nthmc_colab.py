@@ -90,7 +90,9 @@ def install_package(pkg_dir: Path | None = None, python: str | None = None) -> d
     diag = {"steps": []}
 
     # numpy must come from PyPI independently of any PyTorch index configuration.
-    _run([py, "-m", "pip", "install", "--upgrade", "numpy", "psutil", "maturin"], retries=3)
+    if not _run([py, "-m", "pip", "install", "numpy>=1.26", "psutil>=5.9", "maturin>=1.8,<2"], retries=3):
+        diag["error"] = "dependency installation failed"
+        return diag
     diag["steps"].append("pip: numpy/psutil/maturin")
 
     if not _ensure_rust():
@@ -405,6 +407,11 @@ class TrainingRun:
         if st is None:
             from nthmc import paths
             st = paths.read_json(paths.status_path()) or {"state": "initializing"}
+        if self.error:
+            st["state"] = "failed"
+        elif self.result is not None and not self.running:
+            st = dict(self.result)
+            st["state"] = "finished"
         st["thread_alive"] = self.running
         st["thread_error"] = self.error
         return st
@@ -472,7 +479,7 @@ def render_dashboard(st: dict, extra: dict | None = None) -> str:
     cards = [
         _card("state", st.get("state") or "init",
               f"{st.get('architecture') or ''} vs {st.get('opponent') or ''} · {st.get('curriculum_stage') or ''}"),
-        _card("progress", _pct(st.get("percent_done")),
+        _card("progress", (f"{_f(st.get('percent_done'), 1)}%" if st.get("percent_done") is not None else "N/A"),
               f"{_f(st.get('elapsed_s'), 0)}s elapsed · {_dur(st.get('remaining_s'))} left",
               st.get("percent_done")),
         _card("steps/s", _f(st.get("steps_per_second")),
@@ -546,8 +553,8 @@ class LiveDashboard:
                 st = self.run.status()
                 from IPython.display import HTML, update_display
                 update_display(HTML(render_dashboard(st, extra)), display_id=self._display.display_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                log(f"dashboard refresh failed: {exc}")
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._loop, name="nthmc-dash", daemon=True)
