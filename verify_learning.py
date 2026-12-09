@@ -149,7 +149,9 @@ def main() -> int:
     check("match statistics consistent",
           m.completed == m.wins + m.losses + m.draws,
           f"completed={m.completed} W/L/D={m.wins}/{m.losses}/{m.draws}")
-    check("checkpoints written", len(list((ROOT / "nthmc-data" / "checkpoints").glob("*.pt"))) > 0)
+    from nthmc import paths as verify_paths
+    paths_for_check = verify_paths.checkpoint_dir()
+    check("checkpoints written", len(list(paths_for_check.glob("*.pt"))) > 0)
 
     # 7. Checkpoint round-trip: save -> validate -> resume state.
     from nthmc import checkpoint as ckpt
