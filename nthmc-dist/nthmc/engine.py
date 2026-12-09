@@ -299,7 +299,7 @@ class Trainer:
                 enabled=self.amp_dtype is not None):
             out = group.opp_model(xt, state=h, tactical=True)
             group.opp_hidden = out["state"]
-            logits = out["policy"].detach().cpu().numpy()
+            logits = out["policy"].detach().float().cpu().numpy()
         return M.logits_to_actions_numpy(logits, deterministic=True)
 
     def _opp_class(self, group: SimGroup) -> int:
@@ -361,7 +361,7 @@ class Trainer:
                 "done": torch.from_numpy(done.astype(np.float32)),
                 "opp_id": self._opp_class(group),
                 "hidden": (None if hidden_in is None
-                           else hidden_in.detach().to("cpu", copy=True)),
+                           else hidden_in.detach().to(device="cpu", dtype=torch.float32, copy=True)),
             })
 
             new_done = done & ~group.prev_done
@@ -499,7 +499,7 @@ class Trainer:
         self._in_ppo_update = True
         try:
             for _ in range(epochs):
-                order = torch.randperm(total)
+                order = torch.randperm(total, device=dev)
                 for start in range(0, total, mb):
                     idx = order[start:start + mb]
                     sub_choices = {n: choices[n][idx] for n in choice_names}
@@ -535,8 +535,7 @@ class Trainer:
                         loss.backward()
                     if not torch.isfinite(loss):
                         self.opt.zero_grad(set_to_none=True)
-                        self._status_extra["nan_detected"] = True
-                        continue
+                        raise FloatingPointError("Non-finite PPO loss; training stopped before optimizer step")
                     if self.scaler is not None:
                         self.scaler.unscale_(self.opt)
                     grad_norm = torch.nn.utils.clip_grad_norm_(
@@ -667,18 +666,13 @@ class Trainer:
             return None
 
     def final_save(self) -> Path | None:
-        self.recoverable_step = self.steps
-        self.checkpoint_count += 1
-        path = ckpt.save_checkpoint(self.state_dict(), paths.checkpoint_dir(),
-                                    f"auto-{self.recoverable_step:010d}")
-        ckpt.rotate_auto_checkpoints()
-        return path
+        return self.save_auto()
 
     # ---------- status ----------
 
     def _avg_sps(self):
         elapsed = time.time() - self.started_perf
-        return self.steps / max(elapsed, 1e-9) if elapsed > 0.5 else None
+        return self.session_steps / max(elapsed, 1e-9) if elapsed > 0.5 else None
 
     def _current_sps(self):
         if len(self.rate_samples) < 2:
@@ -698,10 +692,10 @@ class Trainer:
             remaining = max(0.0, duration - elapsed)
             eta = now + remaining
         elif max_steps:
-            pct = min(100.0, 100.0 * self.steps / max(max_steps, 1))
+            pct = min(100.0, 100.0 * self.session_steps / max(max_steps, 1))
             sps = self._avg_sps()
             if sps:
-                remaining = max(0.0, (max_steps - self.steps) / sps)
+                remaining = max(0.0, (max_steps - self.session_steps) / sps)
                 eta = now + remaining
         sps = self._current_sps()
         est_final = None
@@ -881,7 +875,7 @@ class Trainer:
                 if dt > 0:
                     produced = sum(len(t) * g.spec.arenas for t, g in zip(all_transitions, self.groups))
                     inst = produced / dt
-                    self.rate_samples.append((now, produced))
+                    self.rate_samples.append((now, self.session_steps))
                     if len(self.rate_samples) > 64:
                         self.rate_samples.pop(0)
                     self.peak_sps = max(self.peak_sps, inst)
@@ -964,7 +958,7 @@ class Trainer:
         if duration and (time.time() - self.started_wall) >= duration:
             return True
         max_steps = self.cfg.get("max_steps")
-        if max_steps and self.steps >= max_steps:
+        if max_steps and self.session_steps >= max_steps:
             return True
         return False
 
@@ -994,7 +988,7 @@ class Trainer:
         self.learner.load_state_dict(state["model"])
         self.opt.load_state_dict(state["optimizer"])
         self.steps = int(state.get("steps", 0))
-        self.session_steps = int(state.get("session_steps", self.steps))
+        self.session_steps = 0
         self.updates = int(state.get("updates", 0))
         self.iteration = int(state.get("iteration", 0))
         self.match_stats = S.MatchStats.from_state(state.get("match_stats"))
