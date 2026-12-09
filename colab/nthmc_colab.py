@@ -512,7 +512,7 @@ def render_dashboard(st: dict, extra: dict | None = None) -> str:
         err = f'<div class="card"><div class="k err">thread error</div><div class="v err">{st["thread_error"][-500:]}</div></div>'
     return (f"<!doctype html><html><head><meta charset='utf-8'><style>{_CSS}</style></head>"
             f"<body><h2>NTHMC // NTH-LITE-V2 LIVE</h2>"
-            f"<div class='grid">{''.join(cards)}</div>{err}"
+            f"<div class='grid'>{''.join(cards)}</div>{err}"
             f"<div class='card' style='margin-top:8px'><div class='k'>opponents</div>"
             f"<div class='v dim' style='font-size:11px'>{opps}</div></div></body></html>")
 
