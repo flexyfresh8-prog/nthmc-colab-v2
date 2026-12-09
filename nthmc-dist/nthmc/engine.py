@@ -350,9 +350,21 @@ class Trainer:
             dealt = nxt[:, 0, 28].astype(np.float64)
             taken = nxt[:, 0, 29].astype(np.float64)
             hits = (nxt[:, 0, 30] > 0.5).astype(np.int64)
-            for i, a in enumerate(actions):
-                if active[i]:
-                    group.attack_count[i] += int(a[4])
+            # Reward shaping only: the native combat engine still accepts every swing.
+            # Observation index 11 is attack strength before the next simulation tick.
+            # Both fighters use attack speed 1.6, so the next tick adds 1/12.5 charge.
+            swings = np.fromiter((bool(a[4]) for a in actions), dtype=bool,
+                                 count=group.spec.arenas) & active
+            charge = np.clip(obs32[:, 11] + 1.6 / 20.0, 0.0, 1.0)
+            if self.cfg.get("attack_discipline", False):
+                penalty = np.select(
+                    [charge < 0.25, charge < 0.50, charge < 0.75],
+                    [0.015, 0.008, 0.003], default=0.0)
+                # Preserve useful low-charge finishing blows and tactical hits.
+                penalty = np.where(hits > 0, penalty * 0.25, penalty)
+                bonus = np.where((charge >= 0.90) & (hits > 0) & (dealt > 0), 0.02, 0.0)
+                rew0 += np.where(swings, bonus - penalty, 0.0).astype(np.float32)
+            group.attack_count += swings.astype(np.int64)
             group.dmg_dealt[active] += dealt[active]
             group.dmg_taken[active] += taken[active]
             group.hit_count[active] += hits[active]
