@@ -39,7 +39,8 @@ def test_opponent_specs():
     easy = O.parse_opponent_spec("easy", 16, 4)[0]
     assert easy.native == "reference_chaser" and easy.equipment["armor"] == 4.0
     hard = O.parse_opponent_spec("hard", 16, 4)[0]
-    assert hard.native == "theo_hard_reconstructed"
+    assert hard.native == "hard_varied"
+    assert O.parse_opponent_spec("medium", 16, 4)[0].native == "medium_varied"
     league = O.parse_opponent_spec("league", 48, 4)
     assert len(league) == 3
     sp = O.parse_opponent_spec("selfplay", 16, 4)[0]
