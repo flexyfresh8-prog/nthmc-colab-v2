@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-NATIVE_OPPONENTS = ("reference_chaser", "theo_map14_hard_base", "theo_hard_reconstructed")
+NATIVE_OPPONENTS = ("reference_chaser", "medium_varied", "hard_varied", "theo_map14_hard_base", "theo_hard_reconstructed")
 
 # Difficulty mapping onto genuinely different native policies plus equipment
 # handicaps applied to slot 1 (the opponent) via Simulator.set_equipment.
@@ -16,14 +16,14 @@ DIFFICULTY = {
         "label": "easy",
     },
     "medium": {
-        "native": "reference_chaser",
+        "native": "medium_varied",
         "equipment": {"attack_damage": 6.0, "attack_speed": 1.6, "armor": 0.0, "toughness": 0.0, "knockback_resistance": 0.0},
         "arena_width": 16.0,
         "arena_depth": 16.0,
         "label": "medium",
     },
     "hard": {
-        "native": "theo_hard_reconstructed",
+        "native": "hard_varied",
         "equipment": {"attack_damage": 6.0, "attack_speed": 1.6, "armor": 0.0, "toughness": 0.0, "knockback_resistance": 0.0},
         "arena_width": 14.0,
         "arena_depth": 14.0,
@@ -83,11 +83,11 @@ def parse_opponent_spec(spec: str, arenas: int, workers: int) -> list[OpponentGr
                               workers=workers, ema=True, label="selfplay")]
     if spec == "league":
         # Mixed league: split arenas across difficulty tiers.
-        per = max(8, arenas // 3)
+        per = arenas // 3
         groups = []
         remaining = arenas
         for i, level in enumerate(("easy", "medium", "hard")):
-            n = per if i < 2 else remaining
+            n = per + int(i < arenas % 3) if i < 2 else remaining
             if n <= 0:
                 continue
             d = DIFFICULTY[level]
