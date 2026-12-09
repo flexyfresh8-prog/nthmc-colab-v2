@@ -74,9 +74,10 @@ class SimGroup:
 
     def reset(self, seed: int) -> None:
         if self.spec.kind == "native" and self.spec.native:
-            self.sim.set_opponent(self.spec.native)
-            if self.spec.equipment:
-                eq = self.spec.equipment
+            d = O.DIFFICULTY.get(self.difficulty) if self.difficulty else None
+            self.sim.set_opponent(d["native"] if d else self.spec.native)
+            if d or self.spec.equipment:
+                eq = d["equipment"] if d else self.spec.equipment
                 self.sim.set_equipment(1, eq["attack_damage"], eq["attack_speed"],
                                        eq["armor"], eq["toughness"], eq["knockback_resistance"])
         else:
@@ -945,7 +946,7 @@ class Trainer:
             level = random.choice(["easy", "medium", "hard"])
         if level:
             for g in self.groups:
-                if g.spec.name in ("adaptive", "random") and g.difficulty != level:
+                if g.spec.name in ("adaptive", "random") and g.difficulty != level and g.sim.tick == 0:
                     g.apply_difficulty(level)
 
     def _adaptive_level(self, win_rate):
