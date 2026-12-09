@@ -155,6 +155,7 @@ struct ArenaState {
     terminated: bool,
     tick: u64,
     theo_hitcd: i32,
+    opponent_seed: u64,
 }
 
 impl ArenaState {
@@ -574,6 +575,8 @@ pub struct Simulator {
 enum OpponentPolicy {
     None,
     ReferenceChaser,
+    MediumVaried,
+    HardVaried,
     TheoMap14HardBase,
     TheoHardReconstructed,
 }
@@ -640,6 +643,8 @@ impl Simulator {
         self.opponent = match opponent {
             "none" => OpponentPolicy::None,
             "reference_chaser" => OpponentPolicy::ReferenceChaser,
+            "medium_varied" => OpponentPolicy::MediumVaried,
+            "hard_varied" => OpponentPolicy::HardVaried,
             "theo_map14_hard_base" => OpponentPolicy::TheoMap14HardBase,
             "theo_hard_reconstructed" => OpponentPolicy::TheoHardReconstructed,
             "theo_hard" => return Err("Theo Hard is not integrated; use theo_map14_hard_base for the limited map-derived reference policy".to_owned()),
@@ -680,6 +685,7 @@ impl Simulator {
                 validate_spawn(*spawn)?;
             }
             for (arena_index, arena) in self.arenas.iter_mut().enumerate() {
+                arena.opponent_seed = SplitMix64(seed ^ (arena_index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)).next_u64();
                 arena.reset(
                     [spawns[arena_index * 2], spawns[arena_index * 2 + 1]],
                     self.equipment,
@@ -688,6 +694,7 @@ impl Simulator {
             }
         } else {
             for (arena_index, arena) in self.arenas.iter_mut().enumerate() {
+                arena.opponent_seed = SplitMix64(seed ^ (arena_index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)).next_u64();
                 arena.reset(
                     seeded_spawns(seed, arena_index, self.geometry),
                     self.equipment,
@@ -712,6 +719,8 @@ impl Simulator {
             for (index, arena) in self.arenas.iter_mut().enumerate() {
                 self.policy_actions[index * 2 + 1] = match self.opponent {
                     OpponentPolicy::ReferenceChaser => reference_chaser_action(arena),
+                    OpponentPolicy::MediumVaried => varied_sword_action(arena, false),
+                    OpponentPolicy::HardVaried => varied_sword_action(arena, true),
                     OpponentPolicy::TheoMap14HardBase => theo_map14_hard_base_action(arena),
                     OpponentPolicy::TheoHardReconstructed => theo_hard_reconstructed_action(arena),
                     OpponentPolicy::None => unreachable!(),
@@ -981,6 +990,41 @@ fn theo_hard_reconstructed_action(arena: &mut ArenaState) -> Action {
     theo_map14_hard_base_action(arena)
 }
 
+// Original synthetic sparring policies; not a reconstruction of Theo.
+// All actions obey the same movement, cooldown, raycast and reach rules as the learner.
+fn varied_sword_action(arena: &ArenaState, hard: bool) -> Action {
+    if arena.terminated { return Action::default(); }
+    let profile = arena.opponent_seed % 6;
+    let mut rng = SplitMix64(arena.opponent_seed ^ (arena.tick / 9).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let flip = if rng.next_u64() & 1 == 0 { -1 } else { 1 };
+    let dx = arena.x[0] - arena.x[1];
+    let dz = arena.z[0] - arena.z[1];
+    let dy = arena.y[0] + arena.height(0) * 0.65 - arena.y[1] - arena.eye_height(1);
+    let distance = dx.hypot(dz);
+    let lead = if hard { 0.7 } else { 0.2 };
+    let tx = dx + arena.vx[0] * lead;
+    let tz = dz + arena.vz[0] * lead;
+    let noise = if hard { 2.0 } else { 7.0 };
+    let yaw = (-tx).atan2(tz).to_degrees() as f32 + rng.uniform(-noise, noise) as f32;
+    let pitch = (-dy).atan2(distance.max(0.01)).to_degrees() as f32;
+    let turn: f32 = if hard { 45.0 } else { 22.0 };
+    let yaw_delta = wrap_yaw(yaw - arena.yaw[1]).clamp(-turn, turn);
+    let pitch_delta = (pitch - arena.pitch[1]).clamp(-turn, turn);
+    let ready = arena.cooldown_ticks[1] + 1.5 >= attack_period(arena.equipment[1].attack_speed);
+    let preferred = match profile { 0 => 2.4, 1 => 2.65, 2 => 1.8, 3 => 2.2, 4 => 2.5, _ => 2.0 };
+    let retreat = distance < preferred - 0.35 && (profile == 1 || profile == 4 || hard && !ready);
+    let forward = if retreat { -1 } else if distance > preferred { 1 } else { 0 };
+    let strafe = if distance < 4.0 && profile != 2 { flip } else { 0 };
+    let jump = distance < 3.0 && arena.on_ground[1] && (profile == 3 || hard && profile == 5)
+        && arena.cooldown_ticks[1] >= attack_period(arena.equipment[1].attack_speed) * 0.55;
+    let waiting_for_crit = (profile == 3 || hard && profile == 5)
+        && (jump || !arena.on_ground[1] && arena.vy[1] > 0.0);
+    let attack = ready && distance <= 2.85 && wrap_yaw(yaw - arena.yaw[1]).abs() <= turn + 5.0
+        && !waiting_for_crit && (hard || rng.uniform(0.0, 1.0) > 0.12);
+    Action { forward, strafe, jump, sprint: forward > 0 && distance > 2.8 && !jump,
+        sneak: false, attack, yaw_delta, pitch_delta }
+}
+
 fn advance_arenas(
     arenas: &mut [ArenaState],
     pool: &ThreadPool,
@@ -1036,6 +1080,7 @@ fn empty_arena(equipment: [Equipment; 2]) -> ArenaState {
         terminated: false,
         tick: 0,
         theo_hitcd: 0,
+        opponent_seed: 0,
     }
 }
 
@@ -1659,6 +1704,25 @@ mod tests {
         simulator.step(&[Action::default(); 2]).unwrap();
         assert!(simulator.arenas[0].events[1].hit);
         assert!(simulator.set_opponent("theo_hard").is_err());
+    }
+
+    #[test]
+    fn varied_opponents_are_seeded_distinct_and_deterministic() {
+        for policy in ["medium_varied", "hard_varied"] {
+            let mut one = Simulator::new(128, 1).unwrap();
+            let mut four = Simulator::new(128, 4).unwrap();
+            one.set_opponent(policy).unwrap();
+            four.set_opponent(policy).unwrap();
+            one.reset(91, None).unwrap();
+            four.reset(91, None).unwrap();
+            assert_ne!(one.arenas[0].opponent_seed, one.arenas[1].opponent_seed);
+            let actions = vec![Action::default(); 256];
+            for _ in 0..100 {
+                one.step(&actions).unwrap();
+                four.step(&actions).unwrap();
+            }
+            assert_eq!(one.checksum(), four.checksum());
+        }
     }
 
     #[test]
