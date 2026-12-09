@@ -47,8 +47,17 @@ def main() -> int:
     groups = O.parse_opponent_spec("easy", 8, 2)
     g = groups[0]
     ok = (g.kind == "native" and g.native == "reference_chaser"
-          and g.equipment["armor"] == 4.0 and g.arena_width == 20.0)
+          and g.equipment == O.FULL_DIAMOND_EQUIPMENT and g.equipment["armor"] == 20.0
+          and g.equipment["toughness"] == 8.0 and g.arena_width == 20.0)
     check("easy opponent selects easy native policy", ok, f"{g.native} armor={g.equipment['armor']}")
+
+    medium = O.parse_opponent_spec("medium", 8, 2)[0]
+    check("medium selects varied armored policy",
+          medium.native == "medium_varied" and medium.equipment == O.FULL_DIAMOND_EQUIPMENT)
+    from nthmc.engine import SimGroup
+    armored = SimGroup(medium, 7)
+    check("both training fighters have diamond armor and toughness",
+          bool(np.allclose(armored.obs[:, :, 9], 20.0) and np.allclose(armored.obs[:, :, 10], 8.0)))
 
     # 2. Hit registration + reward signs in the native simulator.
     from nthpvp import Simulator
