@@ -30,6 +30,10 @@ def record_match(checkpoint_arg: str | None, opponent: str, seed: int = 4242,
 
     from nthpvp import Simulator
     sim = Simulator(1, 1, 16.0, 16.0)
+    # Audit configuration: identical full-diamond attributes in the actual simulator.
+    full_diamond = (6.0, 1.6, 20.0, 8.0, 0.0)
+    sim.set_equipment(0, *full_diamond)
+    sim.set_equipment(1, *full_diamond)
 
     from . import opponents as O
     gspec = O.parse_opponent_spec(opponent, 1, 1)[0]
@@ -50,10 +54,6 @@ def record_match(checkpoint_arg: str | None, opponent: str, seed: int = 4242,
         sim.set_opponent("none")
     else:
         sim.set_opponent(gspec.native or "reference_chaser")
-        if gspec.equipment:
-            eq = gspec.equipment
-            sim.set_equipment(1, eq["attack_damage"], eq["attack_speed"],
-                              eq["armor"], eq["toughness"], eq["knockback_resistance"])
 
     obs = np.asarray(sim.reset(seed), dtype=np.float32).reshape(1, 2, 32)
     hidden = None
@@ -63,6 +63,7 @@ def record_match(checkpoint_arg: str | None, opponent: str, seed: int = 4242,
 
     for tick in range(max_ticks):
         before = obs.copy()
+        state_before = np.asarray(sim.get_trace_state(), dtype=np.float64).reshape(1, 2, -1)
         obs32 = obs[:, 0, :].copy()
         xn = norm.normalize(obs32.reshape(-1, 32)) if norm else obs32
         with torch.no_grad():
@@ -82,6 +83,9 @@ def record_match(checkpoint_arg: str | None, opponent: str, seed: int = 4242,
             right_action = (0, 0, False, False, False, 0.0, 0.0)
 
         after_raw, reward, done = sim.step([left_action, right_action])
+        # Native opponents replace slot 1 inside Simulator.step(). Record the
+        # actions actually applied, never the caller's placeholder tuple.
+        applied_actions = sim.get_last_actions()
         after = np.asarray(after_raw, dtype=np.float32).reshape(1, 2, 32)
         obs = after
         ts = np.asarray(sim.get_trace_state(), dtype=np.float64).reshape(1, 2, -1)
@@ -92,8 +96,9 @@ def record_match(checkpoint_arg: str | None, opponent: str, seed: int = 4242,
         frames.append({
             "tick": tick + 1,
             "before": before[0].tolist(), "after": after[0].tolist(),
-            "actions": [list(left_action), list(right_action)],
-            "state_before": None, "state_after": ts[0].tolist(),
+            "actions": [list(applied_actions[0]), list(applied_actions[1])],
+            "requested_actions": [list(left_action), list(right_action)],
+            "state_before": state_before[0].tolist(), "state_after": ts[0].tolist(),
             "rewards": [float(reward[0]), float(reward[1])],
             "events": events, "terminated": bool(done[0]),
         })
@@ -109,6 +114,7 @@ def record_match(checkpoint_arg: str | None, opponent: str, seed: int = 4242,
         "max_ticks": max_ticks, "ticks_recorded": len(frames), "outcome": outcome,
         "left": "neural", "right": opponent, "left_checkpoint": str(path),
         "architecture": arch,
+        "equipment": {"attack_damage": 6.0, "attack_speed": 1.6, "armor": 20.0, "toughness": 8.0, "knockback_resistance": 0.0},
         "state_layout": {"indices": {"health": 8, "yaw": 6, "pitch": 7}},
     }, "frames": frames}
     trace_path.write_text(json.dumps(trace), encoding="utf-8")

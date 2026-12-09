@@ -5,26 +5,30 @@ from dataclasses import dataclass, field
 
 NATIVE_OPPONENTS = ("reference_chaser", "medium_varied", "hard_varied", "theo_map14_hard_base", "theo_hard_reconstructed")
 
+# Symmetric Minecraft-style diamond combat attributes. Policy behavior remains
+# selected by the native opponent IDs and seeded profiles below.
+FULL_DIAMOND_EQUIPMENT = {"attack_damage": 6.0, "attack_speed": 1.6, "armor": 20.0, "toughness": 8.0, "knockback_resistance": 0.0}
+
 # Difficulty mapping onto genuinely different native policies plus equipment
 # handicaps applied to slot 1 (the opponent) via Simulator.set_equipment.
 DIFFICULTY = {
     "easy": {
         "native": "reference_chaser",
-        "equipment": {"attack_damage": 3.0, "attack_speed": 1.0, "armor": 4.0, "toughness": 0.0, "knockback_resistance": 0.0},
+        "equipment": FULL_DIAMOND_EQUIPMENT.copy(),
         "arena_width": 20.0,
         "arena_depth": 20.0,
         "label": "easy",
     },
     "medium": {
         "native": "medium_varied",
-        "equipment": {"attack_damage": 6.0, "attack_speed": 1.6, "armor": 0.0, "toughness": 0.0, "knockback_resistance": 0.0},
+        "equipment": FULL_DIAMOND_EQUIPMENT.copy(),
         "arena_width": 16.0,
         "arena_depth": 16.0,
         "label": "medium",
     },
     "hard": {
         "native": "hard_varied",
-        "equipment": {"attack_damage": 6.0, "attack_speed": 1.6, "armor": 0.0, "toughness": 0.0, "knockback_resistance": 0.0},
+        "equipment": FULL_DIAMOND_EQUIPMENT.copy(),
         "arena_width": 14.0,
         "arena_depth": 14.0,
         "label": "hard",

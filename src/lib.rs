@@ -192,6 +192,16 @@ impl ArenaState {
     }
 
     fn simulate_tick(&mut self, actions: [Action; 2], geometry: ArenaGeometry, tick: u64, track_policy: bool) {
+        // A terminal arena is frozen until the caller explicitly resets it. Without
+        // this guard, post-terminal steps could advance the winner, consume time
+        // cost, and make replay/training telemetry appear to contain extra combat.
+        if self.terminated {
+            self.events = [CombatEvent::default(); 2];
+            self.rewards = [0.0; 2];
+            self.tick = tick;
+            self.update_observations();
+            return;
+        }
         let old_health = self.health;
         let old_positions = if track_policy { [[self.x[0], self.y[0], self.z[0]], [self.x[1], self.y[1], self.z[1]]] } else { [[0.0; 3]; 2] };
         self.events = [CombatEvent::default(); 2];
@@ -1606,6 +1616,24 @@ mod tests {
         simulator.arenas[0].cooldown_ticks[0] = attack_period(1.6);
         simulator.step(&actions).unwrap();
         assert!((simulator.arenas[0].health[1] - 14.0).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn terminal_arena_is_frozen_until_reset() {
+        let mut simulator = Simulator::new(1, 1).unwrap();
+        simulator.arenas[0].x = [-1.0, 1.0];
+        simulator.arenas[0].health[1] = 0.1;
+        simulator.arenas[0].cooldown_ticks[0] = attack_period(1.6);
+        let mut actions = [Action::default(); 2];
+        actions[0].attack = true;
+        simulator.step(&actions).unwrap();
+        assert!(simulator.arenas[0].terminated);
+        let health = simulator.arenas[0].health;
+        let positions = simulator.arenas[0].x;
+        simulator.step(&[Action { forward: 1, attack: true, ..Action::default() }, Action::default()]).unwrap();
+        assert_eq!(simulator.arenas[0].health, health);
+        assert_eq!(simulator.arenas[0].x, positions);
+        assert_eq!(simulator.arenas[0].rewards, [0.0, 0.0]);
     }
 
     #[test]

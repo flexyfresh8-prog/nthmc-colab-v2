@@ -37,7 +37,7 @@ def test_opponent_specs():
     from nthmc import opponents as O
 
     easy = O.parse_opponent_spec("easy", 16, 4)[0]
-    assert easy.native == "reference_chaser" and easy.equipment["armor"] == 4.0
+    assert easy.native == "reference_chaser" and easy.equipment["armor"] == 20.0
     hard = O.parse_opponent_spec("hard", 16, 4)[0]
     assert hard.native == "hard_varied"
     assert O.parse_opponent_spec("medium", 16, 4)[0].native == "medium_varied"

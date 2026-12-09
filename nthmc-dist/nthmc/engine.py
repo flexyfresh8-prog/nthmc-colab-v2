@@ -70,18 +70,23 @@ class SimGroup:
         self.dmg_taken = np.zeros(spec.arenas, dtype=np.float64)
         self.hit_count = np.zeros(spec.arenas, dtype=np.int64)
         self.attack_count = np.zeros(spec.arenas, dtype=np.int64)
+        self.match_ticks = np.zeros(spec.arenas, dtype=np.int64)
         self.reset(seed)
+
+    def _configure_equipment(self) -> None:
+        eq = O.FULL_DIAMOND_EQUIPMENT
+        for slot in (0, 1):
+            self.sim.set_equipment(slot, eq["attack_damage"], eq["attack_speed"],
+                                   eq["armor"], eq["toughness"], eq["knockback_resistance"])
 
     def reset(self, seed: int) -> None:
         if self.spec.kind == "native" and self.spec.native:
             d = O.DIFFICULTY.get(self.difficulty) if self.difficulty else None
             self.sim.set_opponent(d["native"] if d else self.spec.native)
-            if d or self.spec.equipment:
-                eq = d["equipment"] if d else self.spec.equipment
-                self.sim.set_equipment(1, eq["attack_damage"], eq["attack_speed"],
-                                       eq["armor"], eq["toughness"], eq["knockback_resistance"])
         else:
             self.sim.set_opponent("none")
+        # Apply to both actual simulator slots, including neural/self-play groups.
+        self._configure_equipment()
         obs = np.asarray(self.sim.reset(seed), dtype=np.float32)
         self.obs = obs.reshape(self.spec.arenas, 2, 32)
         self.prev_done[:] = False
@@ -89,15 +94,14 @@ class SimGroup:
         self.dmg_taken[:] = 0.0
         self.hit_count[:] = 0
         self.attack_count[:] = 0
+        self.match_ticks[:] = 0
         self.hidden = None
         self.opp_hidden = None
 
     def apply_difficulty(self, level: str) -> None:
         d = O.DIFFICULTY[level]
         self.sim.set_opponent(d["native"])
-        eq = d["equipment"]
-        self.sim.set_equipment(1, eq["attack_damage"], eq["attack_speed"],
-                               eq["armor"], eq["toughness"], eq["knockback_resistance"])
+        self._configure_equipment()
         self.difficulty = level
         self.opp_label = level
 
@@ -320,6 +324,7 @@ class Trainer:
         gen = torch.Generator().manual_seed(seed)
         for _ in range(ticks):
             obs = group.obs
+            active = ~group.prev_done
             obs32 = obs[:, 0, :].copy()
             hidden_in = group.hidden
             logits, value_logits, _, xn = self._infer(group, obs32)
@@ -346,10 +351,12 @@ class Trainer:
             taken = nxt[:, 0, 29].astype(np.float64)
             hits = (nxt[:, 0, 30] > 0.5).astype(np.int64)
             for i, a in enumerate(actions):
-                group.attack_count[i] += int(a[4])
-            group.dmg_dealt += dealt
-            group.dmg_taken += taken
-            group.hit_count += hits
+                if active[i]:
+                    group.attack_count[i] += int(a[4])
+            group.dmg_dealt[active] += dealt[active]
+            group.dmg_taken[active] += taken[active]
+            group.hit_count[active] += hits[active]
+            group.match_ticks[active] += 1
 
             transitions.append({
                 "obs": torch.from_numpy(xn),
@@ -360,6 +367,7 @@ class Trainer:
                 "value": value,
                 "reward": torch.from_numpy(rew0),
                 "done": torch.from_numpy(done.astype(np.float32)),
+                "valid": torch.from_numpy(active.copy()),
                 "opp_id": self._opp_class(group),
                 "hidden": (None if hidden_in is None
                            else hidden_in.detach().to(device="cpu", dtype=torch.float32, copy=True)),
@@ -382,7 +390,7 @@ class Trainer:
                         result, group.opp_label,
                         float(group.dmg_dealt[ai]), float(group.dmg_taken[ai]),
                         bool(group.hit_count[ai] > 0), bool(group.attack_count[ai] > 0),
-                        int(sim.tick), h0 if result == "win" else None,
+                        int(group.match_ticks[ai]), h0 if result == "win" else None,
                         attacks=int(group.attack_count[ai]), hits=int(group.hit_count[ai]))
                 group.dmg_dealt[idxs] = 0.0
                 group.dmg_taken[idxs] = 0.0
@@ -409,7 +417,7 @@ class Trainer:
             self.match_stats.record("draw", group.opp_label,
                                     float(group.dmg_dealt[ai]), float(group.dmg_taken[ai]),
                                     bool(group.hit_count[ai] > 0), False,
-                                    int(group.sim.tick), None,
+                                    int(group.match_ticks[ai]), None,
                                     attacks=int(group.attack_count[ai]),
                                     hits=int(group.hit_count[ai]))
         if len(idxs):
@@ -417,6 +425,7 @@ class Trainer:
             group.dmg_taken[idxs] = 0.0
             group.hit_count[idxs] = 0
             group.attack_count[idxs] = 0
+            group.match_ticks[idxs] = 0
         group.reset((int(time.time() * 1000) + group.spec.arenas * 31) % (2**31))
         self.match_stats.note_matches_started(group.spec.arenas)
 
@@ -467,10 +476,14 @@ class Trainer:
             last_v = last_values.get(gi, values[-1])
             advs = self._gae(rewards, dones, values, last_v, gamma, lam)
             for t, adv in zip(trans, advs):
+                valid = t["valid"]
+                if not bool(valid.any()):
+                    continue
                 flat.append({
-                    "obs": t["obs"], "logp": t["logp"], "adv": adv,
-                    "value": t["value"], "opp_id": t["opp_id"],
-                    "choices": t["choices"], "hidden": t.get("hidden"),
+                    "obs": t["obs"][valid], "logp": t["logp"][valid], "adv": adv[valid],
+                    "value": t["value"][valid], "opp_id": t["opp_id"],
+                    "choices": {n: v[valid] for n, v in t["choices"].items()},
+                    "hidden": (None if t.get("hidden") is None else t["hidden"][:, valid]),
                 })
         if not flat:
             return
@@ -994,6 +1007,7 @@ class Trainer:
         self.iteration = int(state.get("iteration", 0))
         self.match_stats = S.MatchStats.from_state(state.get("match_stats"))
         self.match_stats.begin_session()
+        self.match_stats.note_matches_started(sum(g.spec.arenas for g in self.groups))
         if state.get("norm"):
             self.norm = RunningNorm.from_state(state["norm"])
         rng = state.get("rng") or {}

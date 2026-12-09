@@ -67,6 +67,7 @@ class MatchStats:
         self.session_wins = 0
         self.session_losses = 0
         self.session_draws = 0
+        self.session_matches_started = 0
         self.matches_started = 0
         self.current_win_streak = 0
         self.longest_win_streak = 0
@@ -79,6 +80,7 @@ class MatchStats:
         self.attack_presses = 0
         self.landed_hits = 0
         self.duration_ticks_total = 0
+        self.session_duration_ticks_total = 0
         self.hp_remaining_victories = deque(maxlen=512)
         self.by_opponent: dict[str, OpponentBucket] = {}
         self.elo = 1500.0
@@ -87,9 +89,12 @@ class MatchStats:
 
     def begin_session(self) -> None:
         self.session_completed = self.session_wins = self.session_losses = self.session_draws = 0
+        self.session_matches_started = 0
+        self.session_duration_ticks_total = 0
 
     def note_matches_started(self, n: int) -> None:
         self.matches_started += n
+        self.session_matches_started += n
 
     def record(self, result: str, opponent: str, dmg_dealt: float, dmg_taken: float,
                hit: bool, attacked: bool, duration_ticks: int, hp_remaining: float | None,
@@ -122,6 +127,7 @@ class MatchStats:
         self.attack_presses += int(attacks)
         self.landed_hits += int(hits)
         self.duration_ticks_total += duration_ticks
+        self.session_duration_ticks_total += duration_ticks
         if hp_remaining is not None and result == "win":
             self.hp_remaining_victories.append(hp_remaining)
         self.last_completed_at = time.time()
@@ -163,7 +169,7 @@ class MatchStats:
         return sum(self.hp_remaining_victories) / len(self.hp_remaining_victories) if self.hp_remaining_victories else None
 
     def matches_per_second(self, elapsed_s: float) -> float:
-        return self.completed / max(elapsed_s, 1e-9)
+        return self.session_completed / max(elapsed_s, 1e-9)
 
     def invariant_ok(self) -> bool:
         return self.completed == self.wins + self.losses + self.draws
@@ -175,6 +181,7 @@ class MatchStats:
             "wins": self.wins,
             "losses": self.losses,
             "draws": self.draws,
+            "session_matches_started": self.session_matches_started,
             "session_completed": self.session_completed,
             "session_wins": self.session_wins,
             "session_losses": self.session_losses,
@@ -213,6 +220,8 @@ class MatchStats:
         d["attack_presses"] = self.attack_presses
         d["landed_hits"] = self.landed_hits
         d["duration_ticks_total"] = self.duration_ticks_total
+        d["session_duration_ticks_total"] = self.session_duration_ticks_total
+        d["session_matches_started"] = self.session_matches_started
         d["recent"] = list(self.recent)
         d["hp_remaining_victories"] = list(self.hp_remaining_victories)
         d["by_opponent_raw"] = {
@@ -241,6 +250,8 @@ class MatchStats:
         obj.session_wins = int(state.get("session_wins", 0))
         obj.session_losses = int(state.get("session_losses", 0))
         obj.session_draws = int(state.get("session_draws", 0))
+        obj.session_matches_started = int(state.get("session_matches_started", 0))
+        obj.session_duration_ticks_total = float(state.get("session_duration_ticks_total", 0.0))
         obj.current_win_streak = int(state.get("current_win_streak", 0))
         obj.longest_win_streak = int(state.get("longest_win_streak", 0))
         obj.current_loss_streak = int(state.get("current_loss_streak", 0))
