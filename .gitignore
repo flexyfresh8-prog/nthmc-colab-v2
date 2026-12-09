@@ -1,0 +1,6 @@
+/target/
+/dist-wheels/
+/nthmc-data/
+/**/__pycache__/
+*.pyc
+*.egg-info/

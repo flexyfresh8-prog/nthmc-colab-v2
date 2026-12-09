@@ -1,0 +1,9 @@
+# Colab/Linux dependency manifest.
+# PyTorch is intentionally NOT pinned here: Colab ships a CUDA-enabled torch
+# that must be preserved. CI installs the CPU wheel from the pytorch index.
+numpy>=1.26
+psutil>=5.9
+maturin>=1.8,<2
+# trainer extras (installed separately to avoid clobbering Colab's CUDA torch):
+#   torch>=2.3   rich>=13   openvino>=2025.1 (optional, CPU offload only)
+pytest>=8  # tests only

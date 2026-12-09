@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nthmc"
+version = "1.0.0"
+description = "NthMC - neural training CLI for NTH-Hybrid-Lite V2 Minecraft PvP (cross-platform)"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "torch>=2.3"]
+train = ["torch>=2.3"]
+openvino = ["openvino>=2025.1"]
+dashboard = ["rich>=13"]
+all = ["torch>=2.3", "openvino>=2025.1", "rich>=13"]
+
+[project.scripts]
+nthmc = "nthmc.cli:main"
+
+[tool.setuptools]
+packages = ["nthmc"]

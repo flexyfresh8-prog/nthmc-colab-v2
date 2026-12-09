@@ -1,0 +1,22 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "nthpvp"
+version = "0.1.0"
+description = "A headless batched Minecraft PvP simulation research engine"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+train = ["torch>=2.3", "psutil>=5.9"]
+
+[project.scripts]
+nthpvp-monitor = "nthpvp.__main__:main"
+
+[tool.maturin]
+python-source = "python"
+module-name = "nthpvp._native"
+bindings = "pyo3"
