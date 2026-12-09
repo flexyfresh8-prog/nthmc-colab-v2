@@ -265,28 +265,43 @@ class DriveSync:
         return max(files, key=lambda p: p.stat().st_mtime)
 
     def seed_local_from_drive(self) -> int:
-        """Copy Drive checkpoints into the local staging dir. Returns count."""
+        """Stage only the newest valid full checkpoint; never delete Drive files."""
         if self.remote_ckpt is None or not self.remote_ckpt.exists():
             return 0
-        n = 0
-        for src in self.remote_ckpt.glob("*.pt"):
-            dst = self.local_ckpt / src.name
+        from nthmc import checkpoint as ckpt, paths
+        index = paths.read_json(self.remote_ckpt / "index.json", {}) or {}
+        def rank(p):
+            entry = index.get(p.name, {})
+            return (entry.get("created") or p.stat().st_mtime, p.name)
+        candidates = sorted(self.remote_ckpt.glob("*.pt"), key=rank, reverse=True)
+        for src in candidates:
             try:
-                if (not dst.exists() or dst.stat().st_size != src.stat().st_size
-                        or dst.stat().st_mtime < src.stat().st_mtime):
-                    shutil.copy2(src, dst)
-                    n += 1
+                log(f"DriveSync: checking {src.name}")
+                if not ckpt.validate_checkpoint(src)[0]:
+                    continue
+                dst = self.local_ckpt / src.name
+                tmp = self.local_ckpt / ("." + src.name + ".seed.tmp")
+                try:
+                    shutil.copy2(src, tmp)
+                    if ckpt._sha256(tmp) != ckpt._sha256(src):
+                        raise IOError("checkpoint copy checksum mismatch")
+                    os.replace(tmp, dst)
+                finally:
+                    tmp.unlink(missing_ok=True)
+                local_index = paths.read_json(self.local_ckpt / "index.json", {}) or {}
+                entry = dict(index.get(src.name, {}))
+                entry.update(file=src.name, sha256=ckpt._sha256(dst),
+                             bytes=dst.stat().st_size,
+                             created=entry.get("created") or src.stat().st_mtime,
+                             valid=True)
+                local_index[src.name] = entry
+                paths.write_json_atomic(self.local_ckpt / "index.json", local_index)
+                log(f"DriveSync: staged newest valid checkpoint {src.name}")
+                return 1
             except Exception as exc:
                 self.last_error = repr(exc)
-        idx = self.remote_ckpt / "index.json"
-        if idx.exists():
-            try:
-                shutil.copy2(idx, self.local_ckpt / "index.json")
-            except Exception:
-                pass
-        if n:
-            log(f"DriveSync: seeded {n} checkpoint(s) from Drive")
-        return n
+                log(f"DriveSync: candidate failed: {exc}")
+        return 0
 
     def _sync_once(self) -> None:
         if self.remote_ckpt is None:
